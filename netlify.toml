@@ -1,0 +1,20 @@
+# Netlify deploie le dossier site/ de ce depot.
+#
+# Les fonctions lisent Notion et exigent un jeton (en-tete Authorization).
+# Aucune reponse d API n est mise en cache : voir site/netlify/functions/_shared.mjs.
+
+[build]
+  publish = "site/public"
+  functions = "site/netlify/functions"
+  command = ""
+
+[functions]
+  node_bundler = "esbuild"
+
+# Ce site ne doit apparaitre dans aucun index.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"
+    X-Robots-Tag = "noindex, nofollow"

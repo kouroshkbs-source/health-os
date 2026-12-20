@@ -1,0 +1,1257 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Health OS</title>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --dot: 'Doto', monospace;
+  --ui: 'Inter', -apple-system, sans-serif;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  font-family: var(--ui);
+  -webkit-font-smoothing: antialiased;
+  /* Fond transparent : le widget laisse voir la page Notion derriere lui.
+     Ca ne marche que si Notion lui-meme est transparent, ce que fait le
+     style Stylus « notion.com » dans Zen (conteneur d embed + iframe).
+     Sans ce style, Notion peint le bloc embed en blanc.
+     color-scheme doit rester « dark » ET egal a celui de l iframe cote
+     Notion : sous Firefox/Zen, si les deux different, le navigateur peint
+     un fond opaque derriere l iframe, quoi que dise ce CSS.
+     backdrop-filter ne peut pas flouter la page hote : une iframe ne voit
+     que son propre document. La matiere verre vient de .glass et du frost. */
+  color-scheme: dark;
+  background: transparent !important;
+  background-image: none !important;
+  display: flex; align-items: center; justify-content: center;
+}
+
+.stage {
+  position: relative;
+  width: 100%; max-width: 1060px;
+  height: calc(100% - 20px); max-height: 570px;
+  padding: 10px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+/* Rangee haute : le bloc sommeil a gauche, les quatre bulles a droite */
+.top { display: flex; gap: 16px; flex: 1 1 auto; min-height: 0; }
+
+.glass {
+  position: relative;
+  overflow: hidden;
+  z-index: 2;
+
+  /* Fond propre : remplace la refraction perdue, et garde les blocs lisibles
+     que la page Notion soit claire ou sombre. */
+  background: rgba(255, 255, 255, 0.07);
+
+  /* Refraction ajustee pour laisser deviner la silhouette derriere */
+  backdrop-filter: blur(28px) saturate(1.2);
+  -webkit-backdrop-filter: blur(28px) saturate(1.2);
+
+  /* La recette corrigee : Frost laiteux aux extremites, vide au centre */
+  box-shadow:
+    /* Arete lumineuse fine */
+    inset 0 1px 1px rgba(255, 255, 255, 0.7),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.15),
+    /* Frost massif en haut */
+    inset 0 20px 40px -15px rgba(255, 255, 255, 0.7),
+    /* Frost diffus en bas */
+    inset 0 -15px 30px -15px rgba(255, 255, 255, 0.5);
+    /* Pas d ombre portee : sur la page Notion transparente, elle formait un
+       voile sombre sous les blocs, visible sur le fond de Zen. */
+}
+
+/* Vernis speculaire (Gleam) */
+.glass::before {
+  content: ''; position: absolute; inset: 0; z-index: 4; pointer-events: none;
+  background: radial-gradient(ellipse 80% 40% at 50% 0%, rgba(255,255,255,0.2) 0%, transparent 60%);
+}
+
+/* Grain monochromatique */
+.glass::after {
+  content: ''; position: absolute; inset: 0; z-index: 5; pointer-events: none;
+  opacity: 0.15; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+}
+
+.hero {
+  /* Conteneur de requete : les tailles internes se mesurent sur la largeur
+     du bloc, pas sur celle de la fenetre — sinon un bloc etroit dans une
+     grande fenetre verrait ses textes deborder. */
+  container-type: inline-size;
+  border-radius: 40px;
+  padding: 24px clamp(26px, 4.6%, 62px) 20px;
+  flex: 1 1 auto; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column;
+}
+
+.bloom {
+  position: absolute; inset: -10%; z-index: 0;
+  filter: blur(28px);
+  opacity: 0.9;
+  /* Fusion pour donner l'impression d'une vraie source lumineuse */
+  mix-blend-mode: screen;
+}
+
+/* Hero : Centre clair / Cyan doux + Saumon et Bleu fonce */
+.hero .bloom {
+  mix-blend-mode: normal; /* Requis pour ne pas rendre le bleu fonce transparent */
+  background:
+    radial-gradient(circle at 20% 90%, rgba(104, 156, 181, 0.9) 0%, rgba(104, 156, 181, 0) 70%), /* Cyan doux en bas a gauche */
+    radial-gradient(circle at 80% 90%, rgba(255, 125, 100, 0.9) 0%, rgba(255, 125, 100, 0) 70%), /* Saumon en bas a droite */
+    radial-gradient(circle at 50% 10%, rgba(20, 35, 80, 0.95) 0%, rgba(20, 35, 80, 0) 80%); /* Bleu fonce en haut */
+}
+
+/* Colonne des bulles : grille carree calee sur la hauteur du bloc sommeil.
+   Comme sa largeur egale sa hauteur, les cellules sont carrees et les cercles
+   touchent exactement le haut et le bas du bloc de gauche. L'aspect-ratio sur
+   la pilule n'intervient qu'en secours, si max-width ecrase la grille. */
+.pills {
+  display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
+  justify-items: center; align-items: center;
+  gap: clamp(10px, 3%, 18px);
+  flex: 0 0 auto; align-self: stretch;
+  height: 100%; aspect-ratio: 1; max-width: 48%; min-height: 0;
+}
+
+/* Le contenu est centre dans le cercle ; le titre est detache en absolu en
+   haut, sinon il pousserait la valeur hors du centre optique. */
+.pill {
+  container-type: inline-size;
+  border-radius: 999px;
+  padding: clamp(10px, 5cqw, 20px);
+  width: 100%; aspect-ratio: 1; max-height: 100%; min-height: 0;
+  display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;
+}
+.pill .pill-lbl {
+  position: absolute; left: 0; right: 0; top: 13%;
+}
+
+/* Sources de lumiere concentrees en BAS des pilules (120% sur l'axe Y) */
+.p1 .bloom {
+  background: radial-gradient(ellipse 120% 80% at 50% 110%, #ff8c5c 0%, #ff4794 60%, transparent 80%);
+}
+
+.p2 .bloom {
+  background: radial-gradient(ellipse 120% 80% at 50% 110%, #5ceaff 0%, #4768ff 60%, transparent 80%);
+}
+
+.p3 .bloom {
+  background: radial-gradient(ellipse 120% 80% at 50% 110%, #ffe35c 0%, #ff7b00 60%, transparent 80%);
+}
+
+.p4 .bloom {
+  background:
+    radial-gradient(circle at 0% 50%, #000 0%, transparent 70%),
+    radial-gradient(circle at 100% 50%, #fff 0%, transparent 70%);
+  opacity: 0.95; mix-blend-mode: normal;
+}
+
+.hero-lbl, .pill-lbl {
+  font-size: 11px; font-weight: 500; position: relative; z-index: 3; color: #fff;
+  opacity: 0.9; text-shadow: 0 1px 2px rgba(0,0,0,0.1);
+}
+.hero-lbl { font-size: clamp(13px, 3cqw, 19px); }
+/* Les bulles retrecissent : leur typo suit, sinon le texte deborde du cercle */
+.pill-lbl { font-size: clamp(10px, 7cqw, 22px); font-weight: 500; }
+
+.val {
+  position: relative; z-index: 3;
+  font-family: var(--dot);
+  color: #fff; line-height: 1;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  /* L'effet magique : lueur blanche diffuse qui bave autour des chiffres */
+  text-shadow:
+    0 0 8px rgba(255, 255, 255, 0.8),
+    0 4px 16px rgba(255, 255, 255, 0.4);
+}
+
+/* Le pourcentage est la valeur maitresse du bloc : plus gros, plus de lueur.
+   Sa taille est bornee par la LARGEUR du bloc (cqw) et par la hauteur de
+   l iframe (les paliers en bas de feuille) : sans cette seconde borne, il
+   mange la place du graphique des que l embed est bas. */
+.hero .val {
+  font-size: clamp(56px, 27cqw, 168px); text-align: center;
+  text-shadow:
+    0 0 20px rgba(255, 255, 255, 0.9),
+    0 0 52px rgba(255, 255, 255, 0.5),
+    0 6px 28px rgba(255, 255, 255, 0.4);
+}
+.pill .val { font-size: clamp(15px, 15cqw, 46px); margin-bottom: 0; gap: clamp(5px, 3.5cqw, 12px); }
+/* La bulle calories porte aussi les macros : sa valeur cede un peu de place */
+.p4 .val { font-size: clamp(13px, 12cqw, 37px); }
+
+.curve {
+  position: absolute; left: 0; right: 0; top: 40%; height: 30%; z-index: 1;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 20' preserveAspectRatio='none'%3E%3Cpath d='M0,10 C30,20 70,0 100,10' fill='none' stroke='rgba(255,255,255,0.4)' stroke-width='1'/%3E%3C/svg%3E");
+  background-size: 100% 100%;
+  opacity: 0.6;
+}
+
+.badge {
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid rgba(255,255,255,0.4);
+  border-radius: 50px;
+  padding: clamp(3px, 1.5cqw, 5px) clamp(5px, 3cqw, 11px);
+  font-size: clamp(7px, 4.2cqw, 13px); font-weight: 600;
+  font-family: var(--ui); white-space: nowrap;
+  background: rgba(255,255,255,0.15);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  color: rgba(255,255,255,0.95);
+  box-shadow: inset 0 1px 2px rgba(255,255,255,0.3);
+  text-shadow: none; /* Pas de glow sur le badge, pour le contraste */
+}
+
+/* ---- HERO : en-tete et legende des phases ---- */
+.hero-top {
+  position: relative; z-index: 3; flex: 0 0 auto;
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+}
+.phases { display: flex; gap: 13px; }
+.ph { display: flex; align-items: center; gap: 6px; font-size: clamp(9px, 2.3cqw, 14px); font-weight: 500; letter-spacing: 0.4px; color: rgba(255,255,255,0.8); }
+.ph i { width: clamp(8px, 1.8cqw, 11px); aspect-ratio: 1; border-radius: 3px; display: block; }
+.ph.deep  i { background: linear-gradient(0deg, #ff7daf, #c9187a); }
+.ph.rem   i { background: linear-gradient(0deg, #ffd48a, #e06b00); }
+.ph.light i { background: linear-gradient(0deg, #fff8ee, #e8cba8); }
+
+.hero-body {
+  position: relative; z-index: 3; flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; margin-top: 10px;
+}
+/* Les deux moities se partagent la hauteur en PROPORTION (flex-basis 0),
+   au lieu de laisser le graphique a une hauteur fixe : les capsules
+   s allongent donc quand l embed grandit, au lieu de rester trapues avec
+   du vide au-dessus. Le chiffre reste centre dans sa moitie. */
+.hero-chart { flex: 1.15 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.hero-side {
+  flex: 1 1 0; min-height: 0;
+  display: flex; flex-direction: column; justify-content: center;
+  padding-top: 14px; margin-top: 12px; border-top: 1px solid rgba(255,255,255,0.15);
+}
+
+/* Zone de dessin — meme gouttiere horizontale que .hero-footer,
+   pour que chaque barre tombe pile sur sa pastille de jour */
+.plot { flex: 1 1 auto; min-height: 76px; position: relative; z-index: 3; padding: 0 12px; width: 100%; }
+.plot svg { width: 100%; height: 100%; display: block; overflow: visible; }
+
+/* Le signe % suit la taille du chiffre sans jamais la rattraper */
+.pc {
+  font-family: var(--ui); font-size: clamp(20px, 9cqw, 54px);
+  opacity: 0.8; margin-left: -4px; text-shadow: none;
+}
+.val-sub {
+  position: relative; z-index: 3; text-align: center; margin-top: 10px;
+  font-size: clamp(11px, 3cqw, 18px); font-weight: 500; letter-spacing: 0.3px; color: rgba(255,255,255,0.75);
+}
+
+/* Stats sommeil : quatre colonnes qui s'ecartent avec la largeur du bloc */
+.hero-stats {
+  position: relative; z-index: 3; flex: 0 0 auto;
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  gap: clamp(8px, 4%, 56px); margin-top: 16px; padding: 0 clamp(0px, 4%, 56px);
+}
+.st { display: flex; flex-direction: column; align-items: center; gap: 7px; }
+.st-l { font-size: clamp(9px, 2.3cqw, 13px); font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: rgba(255,255,255,0.6); white-space: nowrap; }
+.st-v {
+  font-family: var(--dot); font-size: clamp(17px, 4.8cqw, 32px); line-height: 1; color: #fff;
+  display: flex; align-items: baseline; gap: 3px;
+  text-shadow: 0 0 8px rgba(255,255,255,0.75), 0 3px 14px rgba(255,255,255,0.4);
+}
+.st-v em { font-style: normal; font-family: var(--ui); font-size: clamp(10px, 2.5cqw, 16px); font-weight: 500; opacity: 0.6; text-shadow: none; }
+.hero-footer {
+  display: flex; justify-content: space-between; align-items: flex-start; position: relative; z-index: 3;
+  width: 100%; padding: 10px 12px 0; flex: 0 0 auto;
+}
+.day-col { width: clamp(22px, 5cqw, 32px); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.day-circle {
+  width: 100%; aspect-ratio: 1; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: clamp(9px, 2.2cqw, 14px); font-weight: 500; color: rgba(255,255,255,0.5);
+  border: 1px solid transparent; flex: 0 0 auto;
+}
+.day-circle.active {
+  background: #fff; color: #333; font-weight: 600;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+}
+.day-dur {
+  font-family: var(--dot); font-size: clamp(11px, 2.7cqw, 17px); line-height: 1; white-space: nowrap;
+  color: rgba(255,255,255,0.9); text-shadow: 0 0 6px rgba(255,255,255,0.55);
+}
+
+/* Macros, logees dans la bulle calories */
+.macs {
+  position: relative; z-index: 3;
+  width: 66%; margin-top: clamp(8px, 5cqw, 17px);
+  display: flex; flex-direction: column; gap: clamp(4px, 2.6cqw, 10px);
+}
+.mm { display: flex; align-items: center; gap: clamp(4px, 2.6cqw, 10px); }
+.mm-l {
+  font-size: clamp(7px, 3.6cqw, 12px); font-weight: 700; letter-spacing: 0.6px;
+  color: rgba(255,255,255,0.8); width: 1.1em; text-align: left; flex: 0 0 auto;
+}
+.mm-track {
+  flex: 1 1 auto; height: clamp(3px, 2.1cqw, 7px); border-radius: 999px;
+  background: rgba(255,255,255,0.22); box-shadow: inset 0 1px 2px rgba(0,0,0,0.28);
+}
+.mm-fill { height: 100%; border-radius: 999px; transition: width .6s cubic-bezier(.4,0,.2,1); }
+.mm-v {
+  font-family: var(--dot); font-size: clamp(8px, 4.4cqw, 15px); color: #fff;
+  flex: 0 0 auto; min-width: 3.4em; text-align: right;
+  text-shadow: 0 0 6px rgba(255,255,255,0.6);
+}
+.mm-v em { font-style: normal; font-family: var(--ui); font-size: 0.72em; font-weight: 500; opacity: 0.55; text-shadow: none; }
+
+.msg {
+  position: absolute; inset: 0; z-index: 4;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; letter-spacing: 1.6px; text-transform: uppercase; color: rgba(255,255,255,0.75);
+}
+
+/* Infobulle : c'est elle qui porte l'eveil et le detail de la nuit */
+.tip {
+  position: absolute; z-index: 40; pointer-events: none;
+  opacity: 0; transform: translateY(4px);
+  transition: opacity .16s ease, transform .16s ease;
+  min-width: 152px; padding: 12px 14px; border-radius: 18px;
+  background: rgba(10, 14, 26, 0.8);
+  backdrop-filter: blur(16px) saturate(1.3);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.14), 0 16px 32px -12px rgba(0,0,0,0.6);
+  color: #fff;
+}
+.tip.on { opacity: 1; transform: translateY(0); }
+.tip-d { font-size: 9.5px; letter-spacing: 1.2px; text-transform: uppercase; opacity: 0.6; margin-bottom: 8px; }
+.tip-t { font-family: var(--dot); font-size: 21px; line-height: 1; margin-bottom: 10px; text-shadow: 0 0 8px rgba(255,255,255,0.6); }
+.tip-r { display: flex; align-items: center; justify-content: space-between; gap: 14px; font-size: 10.5px; padding: 2.5px 0; }
+.tip-r span:first-child { opacity: 0.62; display: flex; align-items: center; gap: 6px; }
+.tip-r b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.tip-r i { width: 8px; height: 8px; border-radius: 2px; display: block; }
+.tip-sep { height: 1px; background: rgba(255,255,255,0.14); margin: 7px 0; }
+
+/* ============================================================
+   PALIERS DE HAUTEUR
+   Un embed Notion est souvent plus bas que large. Sans ces paliers, le
+   chiffre et les stats gardent leur taille pleine et ecrasent le graphique :
+   c est ce qui rendait les capsules trapues. On compacte donc le texte pour
+   rendre sa hauteur aux batonnets.
+   ============================================================ */
+@media (max-height: 560px) {
+  .hero { padding: 20px clamp(22px, 4.2%, 52px) 16px; }
+  .hero .val { font-size: clamp(42px, 20cqw, 110px); }
+  .pc { font-size: clamp(16px, 6.8cqw, 36px); }
+  .val-sub { margin-top: 6px; font-size: clamp(10px, 2.7cqw, 15px); }
+  .hero-stats { margin-top: 11px; }
+  .st { gap: 5px; }
+  .st-v { font-size: clamp(15px, 4.1cqw, 26px); }
+  .st-v em { font-size: clamp(9px, 2.2cqw, 13px); }
+  .hero-side { padding-top: 10px; margin-top: 9px; }
+  .hero-body { margin-top: 8px; }
+  .hero-footer { padding-top: 8px; }
+  .day-col { gap: 7px; }
+}
+
+@media (max-height: 470px) {
+  .hero { padding: 16px clamp(18px, 3.6%, 42px) 13px; border-radius: 34px; }
+  .hero .val { font-size: clamp(34px, 16cqw, 84px); }
+  .pc { font-size: clamp(14px, 5.4cqw, 28px); }
+  .val-sub { margin-top: 5px; font-size: clamp(9.5px, 2.4cqw, 13px); }
+  .hero-stats { margin-top: 8px; gap: clamp(6px, 3%, 40px); padding: 0 clamp(0px, 3%, 40px); }
+  .st { gap: 4px; }
+  .st-v { font-size: clamp(13px, 3.5cqw, 21px); }
+  .st-l { font-size: clamp(8px, 2cqw, 11px); letter-spacing: 0.7px; }
+  .st-v em { font-size: clamp(8.5px, 1.9cqw, 11px); }
+  .hero-side { padding-top: 8px; margin-top: 7px; }
+  .hero-body { margin-top: 6px; }
+  .hero-footer { padding-top: 6px; }
+  .day-col { gap: 5px; }
+  .day-dur { font-size: clamp(9.5px, 2.3cqw, 13px); }
+  .hero-top { gap: 10px; }
+}
+
+/* Iframe etroite : la legende passe sous le titre, tout reste cote a cote */
+@media (max-width: 620px) {
+  .hero { padding: 18px 18px 16px; border-radius: 32px; }
+  .hero-top { flex-direction: column; align-items: flex-start; gap: 7px; }
+  .phases { gap: 9px; }
+  .ph { font-size: 8px; gap: 4px; }
+  .ph i { width: 6px; height: 6px; }
+  .day-dur { font-size: 9.5px; }
+  .day-circle { font-size: 9px; }
+  .day-col { width: 20px; gap: 5px; }
+  .macs { width: 74%; }
+}
+
+/* Dernier recours, vraiment tres etroit : on empile */
+@media (max-width: 430px) {
+  .top { flex-direction: column; gap: 14px; }
+  .hero { flex: 0 1 auto; min-height: 340px; }
+  .pills {
+    width: 100%; height: auto; aspect-ratio: auto; max-width: none; flex: 1 1 auto; gap: 12px;
+  }
+  .pill { aspect-ratio: auto; min-height: 118px; }
+  .pill .pill-lbl { position: static; }
+  .macs { width: 86%; }
+}
+/* ============================================================
+   ANIMATIONS — ajout
+
+   Trois couches indépendantes, chacune sur SA propriété :
+     translate  -> flottement permanent (boucle)
+     scale      -> réaction au survol (ressort)
+     transform  -> inclinaison 3D qui suit la souris
+   Les propriétés individuelles se composent entre elles au lieu de
+   s écraser : le survol ne coupe jamais le flottement.
+
+   Flottement : même logique que les blooms — pas un aller-retour.
+   12 points sur x = sin(t), y = cos(t) + 0.27 cos(2t) : l élément
+   tangue latéralement pendant qu il monte et descend, les deux axes
+   ne s arrêtent jamais en même temps, donc pas de rebond lisible.
+   Périodes premières entre elles, comme pour la dérive.
+   ============================================================ */
+
+
+@keyframes float {
+  0%      { translate: calc(0px    * var(--f)) calc(-3.8px * var(--f)); }
+  8.333%  { translate: calc(0.6px  * var(--f)) calc(-3.0px * var(--f)); }
+  16.667% { translate: calc(1.04px * var(--f)) calc(-1.1px * var(--f)); }
+  25%     { translate: calc(1.2px  * var(--f)) calc(0.8px  * var(--f)); }
+  33.333% { translate: calc(1.04px * var(--f)) calc(1.9px  * var(--f)); }
+  41.667% { translate: calc(0.6px  * var(--f)) calc(2.2px  * var(--f)); }
+  50%     { translate: calc(0px    * var(--f)) calc(2.2px  * var(--f)); }
+  58.333% { translate: calc(-0.6px * var(--f)) calc(2.2px  * var(--f)); }
+  66.667% { translate: calc(-1.04px* var(--f)) calc(1.9px  * var(--f)); }
+  75%     { translate: calc(-1.2px * var(--f)) calc(0.8px  * var(--f)); }
+  83.333% { translate: calc(-1.04px* var(--f)) calc(-1.1px * var(--f)); }
+  91.667% { translate: calc(-0.6px * var(--f)) calc(-3.0px * var(--f)); }
+  100%    { translate: calc(0px    * var(--f)) calc(-3.8px * var(--f)); }
+}
+
+.glass {
+  --f: 1; --fd: 7s; --fdl: 0s; --ed: 0s;
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  animation: float var(--fd) linear var(--fdl) infinite;
+  transition:
+    transform .6s cubic-bezier(.2,.8,.2,1),
+    scale .55s cubic-bezier(.34,1.56,.64,1);
+  will-change: translate, transform;
+}
+/* Le bloc sommeil est grand : il flotte moins, sinon il paraît ivre */
+.hero.glass { --f: .55; --fd: 11s; --fdl: -4s;  --ed: 0s;   }
+.p1.glass   { --fd: 7s;  --fdl: -2s;  --ed: .12s; }
+.p2.glass   { --fd: 8.3s; --fdl: -5s; --ed: .2s;  }
+.p3.glass   { --fd: 6.7s; --fdl: -1s; --ed: .28s; }
+.p4.glass   { --fd: 7.9s; --fdl: -6s; --ed: .36s; }
+
+/* Survol : la bulle se soulève et le bloom s avive */
+.pill:hover { scale: 1.045; }
+.hero:hover { scale: 1.006; }
+.glass .bloom { transition: filter .6s ease; }
+.glass:hover .bloom { filter: blur(28px) brightness(1.15) saturate(1.12); }
+
+/* La ligne de besoin défile doucement (dasharray 1 5 -> période 6) */
+@keyframes march { to { stroke-dashoffset: -12; } }
+.plot path[stroke-dasharray] { animation: march 3.2s linear infinite; }
+
+/* ---------- Entrée : uniquement au premier rendu ----------
+   La classe .intro est retirée après l arrivée, sinon tout rejouerait
+   à chaque rafraîchissement de 10 min. */
+@keyframes enter   { from { opacity: 0; scale: .94; filter: blur(8px); } to { opacity: 1; scale: 1; filter: blur(0); } }
+@keyframes rise-in { from { opacity: 0; translate: 0 10px; } }
+@keyframes grow    { from { transform: scaleY(0); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes fill-in { from { width: 0; } }
+
+.intro .glass {
+  animation:
+    enter .9s cubic-bezier(.2,.8,.2,1) var(--ed) both,
+    float var(--fd) linear var(--fdl) infinite;
+}
+/* Le grand pourcentage est volontairement exclu de l entree : il est le
+   point de fixation du bloc, et le voir glisser a chaque ouverture de la
+   page attirait l oeil sur le seul chiffre qu on lit deja en premier.
+   Les valeurs des bulles, elles, entrent toujours. */
+.intro .pill .val, .intro .val-sub, .intro .pill-lbl, .intro .hero-top {
+  animation: rise-in .8s cubic-bezier(.2,.8,.2,1) .35s both;
+}
+.intro .st { animation: rise-in .7s cubic-bezier(.2,.8,.2,1) both; }
+.intro .st:nth-child(1) { animation-delay: .55s; }
+.intro .st:nth-child(2) { animation-delay: .63s; }
+.intro .st:nth-child(3) { animation-delay: .71s; }
+.intro .st:nth-child(4) { animation-delay: .79s; }
+
+/* Capsules : chaque nuit pousse depuis le bas, en cascade (--i posé en JS) */
+.intro .plot g[clip-path] {
+  transform-box: fill-box; transform-origin: 50% 100%;
+  animation: grow .9s cubic-bezier(.2,.9,.25,1.12) calc(.25s + var(--i, 0) * 70ms) both;
+}
+.intro .plot g[filter] { animation: fade-in 1s ease .8s both; }
+.intro .plot svg > g[style] { animation: fade-in .8s ease 1s both; }
+
+/* ---------- Survol d une capsule ----------
+   La nuit survolée s élargit et s illumine, les autres s effacent,
+   ainsi que leur gouttière, leur halo et leur jour. */
+.plot g[clip-path] {
+  transform-box: fill-box; transform-origin: 50% 100%;
+  transition: opacity .3s ease, filter .3s ease, transform .45s cubic-bezier(.34,1.56,.64,1);
+}
+.plot g[filter], .plot svg > rect:not(.hit), .hero-footer .day-col { transition: opacity .3s ease; }
+
+.plot.hl g[clip-path]            { opacity: .3; }
+.plot.hl g[filter]               { opacity: .12; }
+.plot.hl svg > rect:not(.hit)    { opacity: .4; }
+.hero-footer.hl .day-col         { opacity: .35; }
+
+.plot.hl g[clip-path].on         { opacity: 1; transform: scale(1.14, 1.03); filter: brightness(1.15) saturate(1.1); }
+.plot.hl g[filter].on            { opacity: .9; }
+.plot.hl svg > rect.on           { opacity: 1; }
+.hero-footer.hl .day-col.on      { opacity: 1; }
+
+.intro .mm-fill { animation: fill-in 1.1s cubic-bezier(.2,.8,.2,1) .6s both; }
+.intro .day-col { animation: rise-in .6s cubic-bezier(.2,.8,.2,1) .4s both; }
+
+/* ============================================================
+   LIQUIDE — les couleurs se déplacent chacune de leur côté
+
+   Jusqu ici chaque bloom était UNE couche qui glissait d un bloc :
+   toutes ses couleurs bougeaient ensemble, rien ne se mélangeait.
+   On ajoute deux taches de couleur par bloom (::before / ::after),
+   chacune sur sa propre orbite, en sens contraires. Comme elles sont
+   DANS le bloom, son blur(28px) les fond entre elles et avec le fond :
+   les teintes se poussent, se mêlent et se séparent — l effet liquide.
+
+   Orbite = rotate autour d un transform-origin décentré (cercle
+   parfait, vitesse constante, jamais de demi-tour). Morph = scale
+   non uniforme à une autre période : la tache s étire pendant
+   qu elle tourne, et comme elle tourne, son étirement change
+   d orientation. Toutes les périodes sont différentes entre elles
+   et de celles de la dérive : aucune synchronisation.
+
+   Coût : le blur du bloom doit être recalculé à chaque image,
+   puisque son contenu bouge. Vérifier avec ?debug=1 ; si ça
+   saccade, allonger les périodes ne suffit pas — retirer ::after.
+   ============================================================ */
+@keyframes liquid-orbit { to { rotate: 360deg; } }
+@keyframes liquid-morph {
+  0%, 100% { scale: 1 1; }
+  25%      { scale: 1.2 .86; }
+  50%      { scale: .9 1.14; }
+  75%      { scale: 1.1 .95; }
+}
+
+.bloom::before, .bloom::after {
+  content: ''; position: absolute; border-radius: 50%;
+  width: 58%; height: 58%;
+  will-change: rotate, scale;
+}
+.bloom::before {
+  left: 12%; top: 42%;
+  transform-origin: 68% 30%;
+  animation: liquid-orbit 17s linear infinite,
+             liquid-morph 6.3s ease-in-out infinite;
+}
+.bloom::after {
+  left: 32%; top: 40%;
+  transform-origin: 30% 72%;
+  animation: liquid-orbit 23s linear infinite reverse,
+             liquid-morph 8.9s ease-in-out -3s infinite;
+}
+
+/* Hero : grand bloc, orbites plus larges — le saumon remonte dans le
+   bleu nuit, le cyan traverse vers la droite */
+.hero .bloom::before { left: 10%; top: 30%; transform-origin: 85% 15%;
+  background: radial-gradient(circle, rgba(255,125,100,.75) 0%, rgba(255,125,100,0) 68%);
+  animation-duration: 31s, 7.1s; }
+.hero .bloom::after  { left: 36%; top: 34%; transform-origin: 15% 80%;
+  background: radial-gradient(circle, rgba(104,156,181,.8) 0%, rgba(104,156,181,0) 68%);
+  animation-duration: 37s, 9.7s; }
+
+/* Pilules : la lumière reste en bas, les taches tournent dedans */
+.p1 .bloom::before { background: radial-gradient(circle, rgba(255,71,148,.85) 0%, rgba(255,71,148,0) 68%);  animation-duration: 13s, 5.9s; }
+.p1 .bloom::after  { background: radial-gradient(circle, rgba(255,179,92,.8) 0%, rgba(255,179,92,0) 68%);   animation-duration: 19s, 7.3s; }
+.p2 .bloom::before { background: radial-gradient(circle, rgba(92,234,255,.7) 0%, rgba(92,234,255,0) 68%);   animation-duration: 15s, 6.7s; }
+.p2 .bloom::after  { background: radial-gradient(circle, rgba(122,92,255,.75) 0%, rgba(122,92,255,0) 68%);  animation-duration: 21s, 8.3s; }
+.p3 .bloom::before { background: radial-gradient(circle, rgba(255,227,92,.8) 0%, rgba(255,227,92,0) 68%);   animation-duration: 14s, 6.1s; }
+.p3 .bloom::after  { background: radial-gradient(circle, rgba(255,90,0,.7) 0%, rgba(255,90,0,0) 68%);       animation-duration: 18s, 7.9s; }
+.p4 .bloom::before { background: radial-gradient(circle, rgba(255,255,255,.8) 0%, rgba(255,255,255,0) 68%); animation-duration: 16s, 6.9s; }
+.p4 .bloom::after  { background: radial-gradient(circle, rgba(0,0,0,.85) 0%, rgba(0,0,0,0) 68%);             animation-duration: 22s, 8.7s; }
+
+/* ---------- Liquide plus marqué dans les bulles ----------
+   Dans un cercle de ~220 px, les orbites du hero ne se voyaient pas :
+   les deux taches restaient collées en bas, noyées dans le fond.
+   Orbites plus larges, taches plus grosses et plus denses : les
+   couleurs remontent dans la bulle, se croisent et redescendent. */
+.pill .bloom::before {
+  width: 72%; height: 72%; left: 6%; top: 30%;
+  transform-origin: 78% 12%;
+}
+.pill .bloom::after {
+  width: 66%; height: 66%; left: 30%; top: 26%;
+  transform-origin: 18% 88%;
+}
+.p1 .bloom::before { background: radial-gradient(circle, rgba(255,71,148,.95) 0%, rgba(255,71,148,0) 70%); }
+.p1 .bloom::after  { background: radial-gradient(circle, rgba(255,196,92,.9) 0%, rgba(255,196,92,0) 70%); }
+.p2 .bloom::before { background: radial-gradient(circle, rgba(92,234,255,.9) 0%, rgba(92,234,255,0) 70%); }
+.p2 .bloom::after  { background: radial-gradient(circle, rgba(140,92,255,.9) 0%, rgba(140,92,255,0) 70%); }
+.p3 .bloom::before { background: radial-gradient(circle, rgba(255,232,92,.95) 0%, rgba(255,232,92,0) 70%); }
+.p3 .bloom::after  { background: radial-gradient(circle, rgba(255,70,0,.85) 0%, rgba(255,70,0,0) 70%); }
+.p4 .bloom::before { background: radial-gradient(circle, rgba(255,255,255,.9) 0%, rgba(255,255,255,0) 70%); }
+.p4 .bloom::after  { background: radial-gradient(circle, rgba(0,0,0,.95) 0%, rgba(0,0,0,0) 70%); }
+
+/* ============================================================
+   CARTE 3D — le bloc sommeil se fait tourner à la main
+
+   On l attrape, on le lance : il tourne sur son axe vertical avec
+   de l élan, ralentit, puis revient se poser face visible par un
+   ressort. Une rotation ajoutée (--spin) passe AVANT l inclinaison
+   de survol dans le transform : les deux se cumulent sans conflit.
+
+   Pas de vraie face arrière en 3D : .hero a overflow:hidden, ce qui
+   aplatit ses enfants, donc backface-visibility ne peut pas agir sur
+   eux. Le JS bascule plutôt une classe .back quand la carte montre
+   son dos : le contenu se masque et un verso apparaît, retourné
+   pour se lire dans le bon sens.
+   ============================================================ */
+.hero.glass {
+  transform: perspective(1600px) rotateY(var(--spin, 0deg))
+             rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  cursor: grab; touch-action: pan-y;
+  user-select: none; -webkit-user-select: none;   /* sinon le glisser sélectionne le texte */
+}
+/* Pendant la rotation, le JS pilote chaque image : pas de transition
+   sur transform, sinon la carte traînerait derrière la main */
+.hero.spinning {
+  transition: scale .55s cubic-bezier(.34,1.56,.64,1);
+  cursor: grabbing; z-index: 10;
+}
+.spinning-doc .tip { opacity: 0 !important; }
+.hero.spinning .plot { pointer-events: none; }
+
+.hero.back .hero-top, .hero.back .hero-body { visibility: hidden; }
+.hero-verso {
+  position: absolute; inset: 0; z-index: 3;
+  display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  transform: scaleX(-1); pointer-events: none; color: #fff; text-align: center;
+}
+.hero.back .hero-verso { display: flex; }
+.hero-verso b {
+  font-family: var(--dot); font-weight: 400; font-size: clamp(34px, 11cqw, 76px); line-height: 1;
+  text-shadow: 0 0 20px rgba(255,255,255,.85), 0 0 52px rgba(255,255,255,.45);
+}
+.hero-verso span {
+  font-size: clamp(10px, 2.4cqw, 14px); letter-spacing: 2.4px; text-transform: uppercase; opacity: .7;
+}
+</style>
+</head>
+<body>
+<div class="stage" id="stage"><div class="msg" id="msg">Chargement...</div></div>
+<div class="tip" id="tip"></div>
+<script src="_api.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+
+const hm = m => { if (m == null) return '—'; const x = Math.round(m); return Math.floor(x/60) + 'h' + String(x%60).padStart(2,'0'); };
+const n0 = v => v == null ? '—' : Math.round(v).toLocaleString('fr-FR');
+const pc = v => (v == null || isNaN(v)) ? '—' : Math.round(v) + '%';
+const nb = v => (v == null || isNaN(v)) ? '—' : Math.round(v);
+
+/* Les deux endpoints : l instantane du jour pour les bulles et les
+   macros, les 7 nuits WHOOP pour le graphique. */
+const API_DAY   = '/api/health-data';
+
+/* La ligne Journal du jour n existe qu une fois le premier sync passe.
+   Entre minuit et ce sync, /api/health-data repond found:false et les
+   quatre bulles se videraient. On redemande alors la veille : c est le
+   dernier etat connu, et c est ce qu on veut voir a 00h30. Un seul pas
+   en arriere — au-dela, l absence est reelle et merite les tirets. */
+const dayBefore = iso => {
+  const d = new Date(iso + 'T12:00:00');
+  d.setDate(d.getDate() - 1);
+  return d.toISOString().slice(0, 10);
+};
+
+async function fetchDay() {
+  const first = await healthFetch(API_DAY).catch(() => null);
+  if (first && first.found) return first;
+  const iso = (first && first.date) || new Date().toISOString().slice(0, 10);
+  const back = await healthFetch(`${API_DAY}?date=${dayBefore(iso)}`).catch(() => null);
+  return (back && back.found) ? back : {};
+}
+const API_SLEEP = '/api/sleep-data?days=7';
+
+/* Palette "Braise" des phases. Pour chacune : [clair, sature, halo].
+   Le clair est en bas de la capsule — la source lumineuse est dessous,
+   comme dans les bulles. */
+const PH = {
+  deep:  ['#ff7daf', '#c9187a', '#ff4d8f'],
+  rem:   ['#ffd48a', '#e06b00', '#ffb43d'],
+  light: ['#fff8ee', '#e8cba8', '#ffe9cf'],
+};
+
+function smooth(pts) {
+  if (pts.length < 2) return '';
+  let d = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+    d += `C${p1[0] + (p2[0]-p0[0])/6},${p1[1] + (p2[1]-p0[1])/6} ${p2[0] - (p3[0]-p1[0])/6},${p2[1] - (p3[1]-p1[1])/6} ${p2[0]},${p2[1]}`;
+  }
+  return d;
+}
+
+/* Performance : valeur WHOOP si presente, sinon recalcul sur le besoin de la nuit */
+function perfOf(n) {
+  if (!n) return null;
+  if (n.performance != null) return n.performance;
+  if (n.totalMin != null && n.needMin) return (n.totalMin / n.needMin) * 100;
+  return null;
+}
+function avgOf(arr, pick) {
+  let s = 0, c = 0;
+  for (const it of arr) { const v = pick(it); if (v != null && !isNaN(v)) { s += v; c++; } }
+  return c ? s / c : null;
+}
+
+/* ============================================================
+   Le graphique : une capsule de verre par nuit, phases empilees.
+   ============================================================ */
+function drawSleep(nights) {
+  const box = $('.plot');
+  if (!box || !nights.length) return;
+  const w = box.clientWidth, h = box.clientHeight;
+  if (!w || !h) return;
+
+  const padT = 12, padB = 6;
+  const plotH = h - padT - padB;
+  if (plotH < 30) return;
+
+  /* Meme geometrie que .hero-footer : colonnes en space-between. On lit la
+     largeur reelle d'une pastille, qui change selon la taille de l'iframe,
+     pour que chaque barre tombe exactement sur sa lettre de jour. */
+  const dc = document.querySelector('.day-circle');
+  const D = (dc && dc.offsetWidth) ? dc.offsetWidth : 24;
+  const step = nights.length > 1 ? (w - D) / (nights.length - 1) : 0;
+  const cx = i => D / 2 + step * i;
+  /* Epaisseur bornee par le pas ET par la hauteur disponible : une capsule
+     plus large que haute ne ressemble plus a une capsule. */
+  const barW = Math.max(12, Math.min(34, step * 0.4, plotH * 0.22));
+  const r = barW / 2;
+
+  /* Echelle ancree a zero : une pile dont la base flotte mentirait
+     sur la proportion des phases. */
+  let top = 0;
+  for (const n of nights) {
+    if (n.totalMin != null) top = Math.max(top, n.totalMin);
+    if (n.needMin != null) top = Math.max(top, n.needMin);
+  }
+  top = (top || 480) * 1.08;
+
+  const y = v => padT + plotH - (v / top) * plotH;
+  const base = padT + plotH;
+
+  let rails = '', halo = '', stacks = '', hits = '';
+  const needPts = [];
+
+  nights.forEach((n, i) => {
+    const x = cx(i) - r;
+
+    /* Gouttiere : un fond local constant sous chaque barre. Le bloom passe
+       du bleu nuit en haut au saumon en bas, elle garde le contraste stable. */
+    rails += `<rect x="${x}" y="${padT}" width="${barW}" height="${plotH}" rx="${r}" fill="rgba(8,12,24,0.18)"/>`
+          +  `<rect x="${x + 0.5}" y="${padT + 0.5}" width="${barW - 1}" height="${plotH - 1}" rx="${r}" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="1"/>`;
+
+    const tot = n.totalMin;
+    if (tot != null && tot > 0) {
+      const hasPhases = (n.deepMin != null && n.remMin != null && n.lightMin != null);
+      const yTop = y(tot), hS = base - yTop, cid = 'sc' + i;
+
+      stacks += `<clipPath id="${cid}"><rect x="${x}" y="${yTop}" width="${barW}" height="${hS}" rx="${r}"/></clipPath>`
+             +  `<g clip-path="url(#${cid})">`;
+
+      if (hasPhases) {
+        /* Profond en bas, REM au milieu, leger au sommet */
+        const hD = (n.deepMin / tot) * hS;
+        const hR = (n.remMin / tot) * hS;
+        const hL = hS - hD - hR;
+
+        /* Halo : la meme pile, floutee et hors du decoupage, pour que la
+           couleur deborde autour de la capsule comme le bloom d'une bulle. */
+        halo += `<g filter="url(#phGlow)" opacity="0.5">`
+             +  `<rect x="${x}" y="${base - hD}" width="${barW}" height="${hD}" rx="${r * 0.6}" fill="${PH.deep[2]}"/>`
+             +  `<rect x="${x}" y="${base - hD - hR}" width="${barW}" height="${hR}" rx="${r * 0.6}" fill="${PH.rem[2]}"/>`
+             +  `<rect x="${x}" y="${yTop}" width="${barW}" height="${hL}" rx="${r * 0.6}" fill="${PH.light[2]}"/></g>`;
+
+        stacks += `<rect x="${x}" y="${base - hD}" width="${barW}" height="${hD}" fill="url(#gDeep)"/>`
+               +  `<rect x="${x}" y="${base - hD - hR}" width="${barW}" height="${hR}" fill="url(#gRem)"/>`
+               +  `<rect x="${x}" y="${yTop}" width="${barW}" height="${hL}" fill="url(#gLight)"/>`
+               /* Joint de verre : ligne sombre puis arete blanche, sinon deux
+                  teintes saturees voisines bavent l'une sur l'autre. */
+               +  `<rect x="${x}" y="${base - hD - 1.5}" width="${barW}" height="1.5" fill="rgba(8,12,26,0.5)"/>`
+               +  `<rect x="${x}" y="${base - hD - 2.5}" width="${barW}" height="1" fill="rgba(255,255,255,0.55)"/>`
+               +  `<rect x="${x}" y="${base - hD - hR - 1.5}" width="${barW}" height="1.5" fill="rgba(8,12,26,0.5)"/>`
+               +  `<rect x="${x}" y="${base - hD - hR - 2.5}" width="${barW}" height="1" fill="rgba(255,255,255,0.55)"/>`;
+      } else {
+        stacks += `<rect x="${x}" y="${yTop}" width="${barW}" height="${hS}" fill="url(#gLight)"/>`;
+      }
+      /* Reflet sur le flanc gauche : c'est lui qui donne le volume du tube */
+      stacks += `<rect x="${x}" y="${yTop}" width="${barW}" height="${hS}" fill="url(#phSpec)"/>`
+             /* Arete lumineuse au sommet de la pile */
+             +  `<rect x="${x}" y="${yTop}" width="${barW}" height="2" fill="rgba(255,255,255,0.92)"/></g>`;
+    }
+
+    /* Le besoin varie chaque nuit : c'est une courbe, jamais une horizontale */
+    if (n.needMin != null) needPts.push([cx(i), y(n.needMin)]);
+
+    hits += `<rect class="hit" data-i="${i}" x="${cx(i) - step / 2}" y="0" width="${step || w}" height="${h}" fill="transparent" style="cursor:crosshair"/>`;
+  });
+
+  /* Ligne de besoin : double ombre, pour tenir sur le bleu nuit du haut
+     comme sur les zones claires du verre */
+  let need = '';
+  if (needPts.length > 1) {
+    need = `<g style="filter:drop-shadow(0 1px 3px rgba(0,0,0,0.5)) drop-shadow(0 0 5px rgba(255,255,255,0.5))">`
+         + `<path d="${smooth(needPts)}" fill="none" stroke="rgba(255,255,255,0.95)" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="1 5"/></g>`;
+    needPts.forEach(p => {
+      need += `<circle cx="${p[0]}" cy="${p[1]}" r="2.3" fill="#fff" style="filter:drop-shadow(0 0 5px rgba(255,255,255,0.9))"/>`;
+    });
+  }
+
+  const lg = (id, c) => `<linearGradient id="${id}" x1="0" y1="1" x2="0" y2="0">`
+    + `<stop offset="0%" stop-color="${c[0]}"/><stop offset="100%" stop-color="${c[1]}"/></linearGradient>`;
+  const defs = `<defs>${lg('gDeep', PH.deep)}${lg('gRem', PH.rem)}${lg('gLight', PH.light)}`
+    + `<filter id="phGlow" x="-120%" y="-60%" width="340%" height="220%"><feGaussianBlur stdDeviation="7"/></filter>`
+    + `<linearGradient id="phSpec" x1="0" y1="0" x2="1" y2="0">`
+    +   `<stop offset="0%" stop-color="rgba(255,255,255,0.34)"/>`
+    +   `<stop offset="42%" stop-color="rgba(255,255,255,0.06)"/>`
+    +   `<stop offset="100%" stop-color="rgba(255,255,255,0)"/></linearGradient></defs>`;
+
+  box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${defs}${rails}${halo}${stacks}${need}${hits}</svg>`;
+
+  box.querySelectorAll('.hit').forEach(el => {
+    const idx = +el.dataset.i;
+    el.addEventListener('mouseenter', e => showTip(idx, e));
+    el.addEventListener('mousemove', moveTip);
+    el.addEventListener('mouseleave', hideTip);
+  });
+}
+
+/* ---------- Infobulle : porte l'eveil, jamais la pile ---------- */
+const tipEl = $('#tip');
+let NIGHTS = [];
+const tr = (col, l, v) => `<div class="tip-r"><span>${col ? `<i style="background:${col}"></i>` : ''}${l}</span><b>${v}</b></div>`;
+
+function showTip(i, ev) {
+  const n = NIGHTS[i];
+  if (!n) return;
+  const d = new Date(n.date + 'T12:00:00');
+  tipEl.innerHTML =
+      `<div class="tip-d">${d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'short' })}</div>`
+    + `<div class="tip-t">${hm(n.totalMin)}</div>`
+    + tr(PH.deep[2], 'Profond', hm(n.deepMin))
+    + tr(PH.rem[2], 'REM', hm(n.remMin))
+    + tr(PH.light[2], 'Léger', hm(n.lightMin))
+    + `<div class="tip-sep"></div>`
+    + tr(null, 'Éveil', hm(n.awakeMin))
+    + tr(null, 'Besoin', hm(n.needMin))
+    + tr(null, 'Couverture', pc(perfOf(n)))
+    + tr(null, 'Cycles · perturb.', nb(n.cycles) + ' · ' + nb(n.disturbances));
+  tipEl.classList.add('on');
+  moveTip(ev);
+}
+function moveTip(ev) {
+  const bw = tipEl.offsetWidth, bh = tipEl.offsetHeight;
+  let x = ev.clientX + 14, yy = ev.clientY - bh - 10;
+  if (x + bw > window.innerWidth - 8) x = ev.clientX - bw - 14;
+  if (x < 8) x = 8;
+  if (yy < 8) yy = ev.clientY + 16;
+  tipEl.style.left = x + 'px';
+  tipEl.style.top = yy + 'px';
+}
+function hideTip() { tipEl.classList.remove('on'); }
+
+/* ---------- Macros : rendues dans la bulle calories ---------- */
+const MACROS = [
+  ['P', 'protein', 'proteinGoal', '#d946ef'],
+  ['G', 'carbs',   'carbsGoal',   '#f59e0b'],
+  ['L', 'fat',     'fatGoal',     '#8b5cf6'],
+];
+
+function macros(d) {
+  return `<div class="macs">${MACROS.map(([lbl, k, gk, c]) => {
+    const v = d[k], g = d[gk];
+    const p = (v == null || !g) ? 0 : Math.min((v / g) * 100, 100);
+    return `<div class="mm">
+      <span class="mm-l">${lbl}</span>
+      <div class="mm-track"><div class="mm-fill" style="width:${p}%;background:${c};box-shadow:0 0 8px ${c}"></div></div>
+      <span class="mm-v">${v == null ? '—' : Math.round(v)}<em>/${g ? Math.round(g) : '—'}</em></span>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function render(d, nights, demo) {
+  NIGHTS = nights;
+  const solde = (d.dayCalories != null && d.calories != null) ? Math.round(d.calories - d.dayCalories) : null;
+  const days = ['D','L','M','M','J','V','S'];
+
+  const last = nights[nights.length - 1] || {};
+  const lastPerf = perfOf(last);
+  const effAvg = avgOf(nights, n => n.efficiency);
+  const durAvg = avgOf(nights, n => n.totalMin);
+
+  /* Seuil 85 % : c'est le seuil WHOOP. A 100 % la stat resterait bloquee a 0/7. */
+  let covered = 0, counted = 0;
+  for (const n of nights) { const p = perfOf(n); if (p != null) { counted++; if (p >= 85) covered++; } }
+
+  /* Dette de CE SOIR, plutot que la dette deja facturee.
+     WHOOP ne publie ni la formule ni la dette courante. Le deploiement reel
+     l estime a partir du manque de la nuit ecoulee (besoin - dormi), avec des
+     coefficients mesures qui ne sont pas publies ici : ils se reglent dans
+     window.HEALTH_DEBT_K = [bas, haut]. Sans eux, le widget affiche la dette
+     que WHOOP a facturee a la nuit ecoulee. */
+  let debtLo = null, debtHi = null;
+  const K = window.HEALTH_DEBT_K;
+  if (Array.isArray(K) && last.needMin != null && last.totalMin != null) {
+    const manque = Math.max(0, last.needMin - last.totalMin);
+    debtLo = Math.round(K[0] * manque);
+    debtHi = Math.round(K[1] * manque);
+  } else if (last.debtMin != null) {
+    debtLo = debtHi = Math.round(last.debtMin);
+  }
+  const debtTxt = debtLo == null ? '\u2014'
+                : debtLo === debtHi ? String(debtLo)
+                : debtLo + '\u2013' + debtHi;
+
+  $('#stage').innerHTML = `
+    <div class="top">
+      <div class="hero glass">
+        <div class="bloom"></div>
+        <div class="hero-top">
+          <div class="hero-lbl">Sommeil${demo ? ' <span style="font-size:.62em;letter-spacing:1.4px;opacity:.6">DEMO</span>' : ''}</div>
+          <div class="phases">
+            <div class="ph deep"><i></i>Profond</div>
+            <div class="ph rem"><i></i>REM</div>
+            <div class="ph light"><i></i>Léger</div>
+          </div>
+        </div>
+        <div class="hero-body">
+          <div class="hero-chart">
+            <div class="plot"></div>
+            <div class="hero-footer">
+              ${nights.map((n, i) => {
+                const dl = days[new Date(n.date + 'T12:00:00').getDay()];
+                const active = (i === nights.length - 1);
+                return `<div class="day-col">
+                  <div class="day-circle ${active ? 'active' : ''}">${dl}</div>
+                  <div class="day-dur">${hm(n.totalMin)}</div>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>
+          <div class="hero-side">
+            <div class="val">${lastPerf == null ? '—' : Math.round(lastPerf)} <span class="pc">%</span></div>
+            <div class="val-sub">${hm(last.totalMin)} sur ${hm(last.needMin)} de besoin</div>
+            <div class="hero-stats">
+              <div class="st"><div class="st-l">Couvert</div><div class="st-v">${covered}<em>/${counted || nights.length}</em></div></div>
+              <div class="st"><div class="st-l">Efficacité</div><div class="st-v">${effAvg == null ? '—' : Math.round(effAvg)}<em>%</em></div></div>
+              <div class="st"><div class="st-l">Moyenne</div><div class="st-v">${hm(durAvg)}</div></div>
+              <div class="st"><div class="st-l">Dette ce soir</div><div class="st-v">${debtTxt}<em>min</em></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="pills">
+        <div class="pill glass p1">
+          <div class="bloom"></div>
+          <div class="curve"></div>
+          <div class="pill-lbl">Sommeil</div>
+          <div class="val">${hm(d.sleepMin)} <div class="badge">${d.sleepPerformance == null ? '—' : d.sleepPerformance + '%'}</div></div>
+        </div>
+
+        <div class="pill glass p2">
+          <div class="bloom"></div>
+          <div class="curve"></div>
+          <div class="pill-lbl">Strain</div>
+          <div class="val">${d.strain == null ? '—' : d.strain.toFixed(1)} <div class="badge">${d.hrv == null ? '—' : Math.round(d.hrv) + ' ms'}</div></div>
+        </div>
+
+        <div class="pill glass p3">
+          <div class="bloom"></div>
+          <div class="curve"></div>
+          <div class="pill-lbl">Pas</div>
+          <div class="val">${n0(d.steps)} <div class="badge">${d.restingHr == null ? '—' : d.restingHr + ' bpm'}</div></div>
+        </div>
+
+        <div class="pill glass p4">
+          <div class="bloom"></div>
+          <div class="pill-lbl">Calories</div>
+          <div class="val">${d.calories == null ? '—' : Math.round(d.calories)} <div class="badge" style="background: rgba(0,0,0,0.4); color:#fff; border-color: rgba(255,255,255,0.1)">${solde == null ? '—' : (solde > 0 ? '+' : '') + solde}</div></div>
+          ${macros(d)}
+        </div>
+      </div>
+    </div>`;
+
+  requestAnimationFrame(() => drawSleep(nights));
+}
+
+/* Le graphique se redessine sur tout changement de taille du bloc, pas
+   seulement sur resize de fenetre : dans Notion, l embed est redimensionne
+   par une poignee, ce qui ne declenche aucun evenement resize. */
+let rt;
+const redraw = () => { clearTimeout(rt); rt = setTimeout(() => drawSleep(NIGHTS), 90); };
+addEventListener('resize', redraw);
+if (window.ResizeObserver) {
+  const ro = new ResizeObserver(redraw);
+  ro.observe(document.getElementById('stage'));
+}
+
+/* Jeu de demonstration : sert UNIQUEMENT quand _api.js n est pas charge,
+   c est a dire quand le fichier est ouvert en local hors Netlify. Il n est
+   jamais utilise comme repli en cas d erreur de l API : sur un tableau de
+   bord sante, afficher des nuits inventees sans le dire est pire que
+   n afficher rien du tout. En mode demo, le titre porte la mention DEMO. */
+const DEMO_DAY = {
+  found: true, date: '2026-09-20', sleepMin: 468, sleepPerformance: 94,
+  strain: 16.2, hrv: 72, steps: 7600, restingHr: 52, calories: 2450, dayCalories: 2100,
+  protein: 145, proteinGoal: 160, carbs: 210, carbsGoal: 250, fat: 65, fatGoal: 80
+};
+
+const DEMO_NIGHTS = [
+  { date: '2026-09-14', totalMin: 441, deepMin: 118, remMin:  96, lightMin: 227, awakeMin: 24, needMin: 498, performance:  89, efficiency: 92, cycles: 4, disturbances:  9, debtMin: 42 },
+  { date: '2026-09-15', totalMin: 386, deepMin: 102, remMin:  81, lightMin: 203, awakeMin: 33, needMin: 512, performance:  75, efficiency: 88, cycles: 4, disturbances: 15, debtMin: 78 },
+  { date: '2026-09-16', totalMin: 474, deepMin: 141, remMin: 101, lightMin: 232, awakeMin: 18, needMin: 515, performance:  92, efficiency: 95, cycles: 5, disturbances:  7, debtMin: 55 },
+  { date: '2026-09-17', totalMin: 508, deepMin: 149, remMin: 104, lightMin: 255, awakeMin: 16, needMin: 507, performance: 100, efficiency: 96, cycles: 5, disturbances:  6, debtMin: 28 },
+  { date: '2026-09-18', totalMin: 452, deepMin: 127, remMin:  94, lightMin: 231, awakeMin: 21, needMin: 496, performance:  91, efficiency: 93, cycles: 5, disturbances:  8, debtMin: 31 },
+  { date: '2026-09-19', totalMin: 412, deepMin: 109, remMin:  87, lightMin: 216, awakeMin: 29, needMin: 503, performance:  82, efficiency: 89, cycles: 4, disturbances: 13, debtMin: 64 },
+  { date: '2026-09-20', totalMin: 468, deepMin: 133, remMin:  99, lightMin: 236, awakeMin: 19, needMin: 499, performance:  94, efficiency: 94, cycles: 5, disturbances:  8, debtMin: 37 }
+];
+
+async function load() {
+  /* Hors Netlify : pas de _api.js, donc pas de jeton. Rendu de demonstration. */
+  if (typeof healthFetch !== 'function') {
+    render(DEMO_DAY, DEMO_NIGHTS, true);
+    return;
+  }
+
+  try {
+    /* Le jour et les nuits sont deux appels independants. Si le jour
+       echoue, les bulles affichent des tirets et le graphique reste
+       utilisable ; si les nuits echouent, le widget n a plus de sujet. */
+    const [day, sleep] = await Promise.all([
+      fetchDay(),
+      healthFetch(API_SLEEP),
+    ]);
+
+    const nights = ((sleep && sleep.nights) || [])
+      .filter(n => n.totalMin != null)
+      .slice()
+      .sort((a, b) => (a.date < b.date ? -1 : 1));
+
+    if (!nights.length) throw new Error('Aucune nuit enregistrée');
+
+    render(day, nights, false);
+  } catch (e) {
+    $('#stage').innerHTML = `<div class="msg">${e.message || 'Données indisponibles'}</div>`;
+  }
+}
+
+load();
+setInterval(load, 10 * 60 * 1000);
+</script>
+<script>
+(() => {
+  const root = document.documentElement;
+  const stage = document.getElementById('stage');
+
+  /* Entrée : active jusqu au premier rendu réel, puis retirée */
+  root.classList.add('intro');
+  const mo = new MutationObserver(() => {
+    const bars = stage.querySelectorAll('.plot g[clip-path]');
+    if (!bars.length) return;
+    bars.forEach((g, i) => g.style.setProperty('--i', i));
+    mo.disconnect();
+    setTimeout(() => root.classList.remove('intro'), 2200);
+  });
+  mo.observe(stage, { childList: true, subtree: true });
+
+  /* Inclinaison qui suit la souris. Délégation sur le
+     document : le DOM est reconstruit toutes les 10 min, des écouteurs
+     posés sur les bulles seraient perdus. Souris uniquement : au doigt,
+     l inclinaison resterait figée après le tap. */
+  let cur = null;
+  const reset = el => {
+    if (!el) return;
+    ['--rx', '--ry'].forEach(p => el.style.removeProperty(p));
+  };
+
+  document.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse') return;
+    const el = e.target.closest && e.target.closest('.glass');
+    if (el !== cur) { reset(cur); cur = el; }
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const px = (e.clientX - r.left) / r.width;
+    const py = (e.clientY - r.top) / r.height;
+    const max = el.classList.contains('hero') ? 2.5 : 9;   /* degrés */
+    el.style.setProperty('--ry', ((px - .5) * 2 * max).toFixed(2) + 'deg');
+    el.style.setProperty('--rx', ((.5 - py) * 2 * max).toFixed(2) + 'deg');
+  }, { passive: true });
+
+  root.addEventListener('mouseleave', () => { reset(cur); cur = null; hl(-1); });
+
+  /* Survol des capsules : les zones .hit portent déjà l index de la nuit.
+     Le svg est redessiné au refresh et au resize, donc tout est relu à
+     chaque survol plutôt que mis en cache. */
+  let hlIdx = -1;
+  function hl(i) {
+    if (i === hlIdx) return;
+    hlIdx = i;
+    const plot = document.querySelector('.plot');
+    const foot = document.querySelector('.hero-footer');
+    if (!plot) return;
+    const on = i >= 0;
+    plot.classList.toggle('hl', on);
+    if (foot) foot.classList.toggle('hl', on);
+
+    const clip = on && plot.querySelector(`#sc${i} rect`);
+    const x = clip ? clip.getAttribute('x') : null;
+    plot.querySelectorAll('g[clip-path]').forEach(g =>
+      g.classList.toggle('on', g.getAttribute('clip-path') === `url(#sc${i})`));
+    plot.querySelectorAll('g[filter]').forEach(g => {
+      const r = g.querySelector('rect');
+      g.classList.toggle('on', !!x && !!r && r.getAttribute('x') === x);
+    });
+    /* Gouttières : deux rect par nuit, dans l ordre */
+    plot.querySelectorAll('svg > rect:not(.hit)').forEach((r, k) =>
+      r.classList.toggle('on', on && Math.floor(k / 2) === i));
+    if (foot) foot.querySelectorAll('.day-col').forEach((c, k) =>
+      c.classList.toggle('on', k === i));
+  }
+
+  document.addEventListener('mouseover', e => {
+    const h = e.target.closest && e.target.closest('.plot .hit');
+    hl(h ? +h.dataset.i : -1);
+  });
+})();
+</script>
+
+<script>
+/* Carte 3D : glisser pour faire tourner le bloc sommeil */
+(() => {
+  const root = document.documentElement;
+  const stage = document.getElementById('stage');
+
+  /* Le verso est rajouté à chaque reconstruction du bloc (refresh 10 min) */
+  const addVerso = () => {
+    const hero = stage.querySelector('.hero');
+    if (hero && !hero.querySelector('.hero-verso')) {
+      const v = document.createElement('div');
+      v.className = 'hero-verso';
+      v.innerHTML = '<b>Health OS</b><span>Sommeil · 7 nuits</span>';
+      hero.appendChild(v);
+    }
+  };
+  new MutationObserver(addVerso).observe(stage, { childList: true });
+  addVerso();
+
+  let hero = null, angle = 0, vel = 0, dragging = false, lastX = 0, raf = 0, target = 0;
+  let samples = [];   /* [temps, angle] des 100 dernières ms, pour la vitesse au lâcher */
+
+  const apply = () => {
+    if (!hero) return;
+    hero.style.setProperty('--spin', angle.toFixed(2) + 'deg');
+    const a = ((angle % 360) + 360) % 360;
+    hero.classList.toggle('back', a > 90 && a < 270);
+  };
+
+  /* Le vrai bug du tour fantôme était ici. La carte se pose sur 360°
+     (ou 720°…), et on la remet à 0° pour la suite. Dans la même image,
+     on retirait .spinning, ce qui réactivait la transition sur
+     transform : le navigateur voyait rotateY passer de 360° à 0° AVEC
+     transition, et animait donc un tour complet à l envers, tout seul.
+     On pose 0° pendant que la transition est encore coupée, on force
+     le navigateur à l enregistrer (getComputedStyle), et seulement
+     ensuite on rétablit la transition : 360° et 0° étant la même
+     position, le saut est invisible. */
+  const end = () => {
+    cancelAnimationFrame(raf); raf = 0;
+    if (!hero) return;
+    const h = hero; hero = null;
+    angle = 0; vel = 0;
+    h.style.setProperty('--spin', '0deg');
+    h.classList.remove('back');
+    void getComputedStyle(h).transform;     /* 0° enregistré sans transition */
+    h.style.removeProperty('--spin');
+    h.classList.remove('spinning');
+    root.classList.remove('spinning-doc');
+  };
+
+  /* Après le lâcher : un ressort ramène la carte sur la face la plus
+     proche. La cible est fixée UNE fois, au lâcher.
+
+     Bug corrigé : l ancienne version laissait d abord la carte filer
+     sur son élan, puis recalculait la face la plus proche à chaque
+     image. La vitesse était mesurée entre deux événements souris
+     consécutifs ; avec une souris à 1000 Hz ils sont espacés d une
+     milliseconde, donc un simple glissé donnait une vitesse énorme,
+     et l élan faisait un tour de plus avant que le ressort ne prenne
+     la main. Maintenant la vitesse est mesurée sur 100 ms et plafonnée,
+     et elle ne sert qu à rendre le ressort fluide, jamais à choisir la
+     face : la carte ne peut plus tourner d elle-même au-delà de la
+     face la plus proche. */
+  const step = () => {
+    if (dragging) return;
+    vel += (target - angle) * 0.05;
+    vel *= 0.76;                          /* amorti : un léger rebond, pas un va-et-vient */
+    angle += vel;
+    if (Math.abs(target - angle) < 0.15 && Math.abs(vel) < 0.05) { end(); return; }
+    apply();
+    raf = requestAnimationFrame(step);
+  };
+
+  document.addEventListener('pointerdown', e => {
+    const h = e.target.closest && e.target.closest('.hero');
+    if (!h || e.button > 0) return;
+    e.preventDefault();
+    cancelAnimationFrame(raf);
+    hero = h; dragging = true;
+    lastX = e.clientX; vel = 0; samples = [[performance.now(), angle]];
+    h.setPointerCapture(e.pointerId);
+    h.classList.add('spinning');
+    root.classList.add('spinning-doc');
+  });
+
+  document.addEventListener('pointermove', e => {
+    if (!dragging || !hero) return;
+    const now = performance.now();
+    angle += (e.clientX - lastX) * 0.55;              /* degrés par pixel */
+    lastX = e.clientX;
+    samples.push([now, angle]);
+    while (samples.length > 2 && now - samples[0][0] > 100) samples.shift();
+    apply();
+  });
+
+  const release = () => {
+    if (!dragging) return;
+    dragging = false;
+    const now = performance.now();
+    const [t0, a0] = samples[0] || [now, angle];
+    const dt = now - t0;
+    /* degrés par image (60 i/s), 0 si la main était arrêtée, plafonné */
+    vel = dt > 8 ? ((angle - a0) / dt) * 16.7 : 0;
+    vel = Math.max(-12, Math.min(12, vel));
+    target = Math.round(angle / 360) * 360;
+    raf = requestAnimationFrame(step);
+  };
+  document.addEventListener('pointerup', release);
+  document.addEventListener('pointercancel', release);
+})();
+</script>
+</body>
+</html>

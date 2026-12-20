@@ -1,0 +1,50 @@
+name: setup
+
+# Workflow manuel, lance une poignee de fois au total :
+#   1. init-store  -> cree la DB Notion "WHOOP Auth", imprime son ID
+#   2. url         -> imprime l'URL de consentement WHOOP a ouvrir
+#   3. exchange    -> echange le code recupere dans l'URL de retour
+#   4. test        -> verifie que le refresh tourne et lit le poids
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Etape a lancer"
+        required: true
+        type: choice
+        options: [init-store, url, exchange, test]
+      code:
+        description: "Code d'autorisation (uniquement pour 'exchange')"
+        required: false
+        type: string
+
+concurrency:
+  group: whoop-sync
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Execute
+        env:
+          WHOOP_CLIENT_ID: ${{ secrets.WHOOP_CLIENT_ID }}
+          WHOOP_CLIENT_SECRET: ${{ secrets.WHOOP_CLIENT_SECRET }}
+          WHOOP_REDIRECT_URI: ${{ secrets.WHOOP_REDIRECT_URI }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          WHOOP_AUTH_DB: ${{ secrets.WHOOP_AUTH_DB }}
+          NOTION_PARENT_PAGE: ${{ vars.NOTION_PARENT_PAGE }}
+        run: |
+          case "${{ inputs.action }}" in
+            init-store) python whoop_auth.py --init-store ;;
+            url)        python whoop_auth.py --url ;;
+            exchange)   python whoop_auth.py --exchange "${{ inputs.code }}" ;;
+            test)       python whoop_auth.py --test ;;
+          esac

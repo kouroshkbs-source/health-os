@@ -1,0 +1,146 @@
+name: sync
+
+# Sync WHOOP + YAZIO -> Notion, toutes les 30 minutes.
+#
+# POURQUOI UN SEUL WORKFLOW POUR LES DEUX
+# ---------------------------------------
+# GitHub facture chaque job a la minute superieure. Deux jobs de 40s et 20s
+# coutent deux minutes ; un seul job qui enchaine les deux en coute une.
+# A 30 minutes : ~1440 minutes/mois sur les 2000 gratuites.
+#
+# POURQUOI LE VRAI SYNC TOURNE DEPUIS UN DEPOT PRIVE
+# --------------------------------------------------
+# GitHub desactive automatiquement les workflows planifies des depots PUBLICS
+# apres 60 jours sans activite. C est ce qui a arrete une ancienne version du
+# sync YAZIO, silencieusement, pendant trois mois. Ce depot public montre le
+# code ; le sync reel tourne depuis une copie privee, avec le meme workflow.
+#
+# MINUTE 17 ET 47, PAS 0 ET 30
+# ----------------------------
+# GitHub retarde voire abandonne les jobs planifies au debut de l heure, sa
+# periode la plus chargee.
+#
+# CONCURRENCY
+# -----------
+# Un seul run a la fois. C est ce qui protege la rotation du refresh token
+# WHOOP : deux rafraichissements simultanes et la chaine casse definitivement.
+
+on:
+  # Copie publique : aucun declenchement programme. Le deploiement reel
+  # ajoute ici  schedule: - cron: "17,47 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Mode"
+        required: true
+        default: sync
+        type: choice
+        options: [sync, backfill, reconcile, doctor, yazio-only]
+      days:
+        description: "Nombre de jours (backfill, reconcile ou yazio-only)"
+        required: false
+        default: "30"
+        type: string
+
+concurrency:
+  group: whoop-sync
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    # Au niveau du job : le `if` d une etape ne voit PAS le `env` que cette
+    # meme etape declare. Declare plus bas, HEALTHCHECK_URL sortait vide et
+    # le heartbeat n etait jamais envoye — la panne silencieuse qu il est
+    # justement cense detecter.
+    env:
+      HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: WHOOP
+        id: whoop
+        if: inputs.mode != 'yazio-only'
+        env:
+          WHOOP_CLIENT_ID: ${{ vars.WHOOP_CLIENT_ID || secrets.WHOOP_CLIENT_ID }}
+          WHOOP_CLIENT_SECRET: ${{ secrets.WHOOP_CLIENT_SECRET }}
+          WHOOP_REDIRECT_URI: ${{ vars.WHOOP_REDIRECT_URI || secrets.WHOOP_REDIRECT_URI }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          WHOOP_AUTH_DB: ${{ secrets.WHOOP_AUTH_DB }}
+          NOTION_JOURNAL_DB: ${{ vars.NOTION_JOURNAL_DB }}
+          NOTION_SLEEP_DB: ${{ vars.NOTION_SLEEP_DB }}
+          NOTION_ACTIVITIES_DB: ${{ vars.NOTION_ACTIVITIES_DB }}
+        run: |
+          case "${{ inputs.mode || 'sync' }}" in
+            backfill)  python whoop_sync.py --backfill "${{ inputs.days }}" ;;
+            reconcile) python whoop_sync.py --reconcile "${{ inputs.days }}" ;;
+            doctor)    python whoop_sync.py --doctor ;;
+            *)         python whoop_sync.py ;;
+          esac
+
+      # always() : si WHOOP echoue, on veut quand meme savoir si YAZIO marche.
+      # Sans ca, une panne masquerait l autre — exactement ce qu on cherche a
+      # eviter depuis le debut de ce projet.
+      # Notion -> YAZIO, AVANT le sync YAZIO -> Notion : ce qu on vient de
+      # logger est rapatrie dans le Journal par l etape suivante, dans le
+      # meme run. continue-on-error : cette etape ne doit jamais bloquer.
+      - name: YAZIO log
+        if: always() && inputs.mode != 'backfill' && inputs.mode != 'reconcile' && inputs.mode != 'doctor'
+        continue-on-error: true
+        env:
+          YAZIO_EMAIL: ${{ secrets.YAZIO_EMAIL }}
+          YAZIO_PASSWORD: ${{ secrets.YAZIO_PASSWORD }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          YAZIO_CLIENT_ID: ${{ secrets.YAZIO_CLIENT_ID }}
+          YAZIO_CLIENT_SECRET: ${{ secrets.YAZIO_CLIENT_SECRET }}
+          NOTION_JOURNAL_DB: ${{ vars.NOTION_JOURNAL_DB }}
+          NOTION_FOOD_DB: ${{ vars.NOTION_FOOD_DB }}
+          NOTION_CALCULATOR_DB: ${{ vars.NOTION_CALCULATOR_DB }}
+          NOTION_TODAY_PAGE_ID: ${{ vars.NOTION_TODAY_PAGE_ID }}
+          NOTION_INBOX_DB: ${{ vars.NOTION_INBOX_DB }}
+        run: python yazio_log.py
+
+      - name: YAZIO
+        id: yazio
+        if: always() && inputs.mode != 'backfill' && inputs.mode != 'reconcile' && inputs.mode != 'doctor'
+        env:
+          YAZIO_EMAIL: ${{ secrets.YAZIO_EMAIL }}
+          YAZIO_PASSWORD: ${{ secrets.YAZIO_PASSWORD }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          YAZIO_CLIENT_ID: ${{ secrets.YAZIO_CLIENT_ID }}
+          YAZIO_CLIENT_SECRET: ${{ secrets.YAZIO_CLIENT_SECRET }}
+          NOTION_JOURNAL_DB: ${{ vars.NOTION_JOURNAL_DB }}
+          NOTION_FOOD_DB: ${{ vars.NOTION_FOOD_DB }}
+          NOTION_CALCULATOR_DB: ${{ vars.NOTION_CALCULATOR_DB }}
+          NOTION_TODAY_PAGE_ID: ${{ vars.NOTION_TODAY_PAGE_ID }}
+          NOTION_INBOX_DB: ${{ vars.NOTION_INBOX_DB }}
+        # yazio-only + days : rattrape N jours de nutrition. Sert apres une
+        # panne WHOOP, parce que YAZIO saute tout jour sans ligne Journal et
+        # que ce sont les runs WHOOP qui creent ces lignes (voir README).
+        run: |
+          if [ "${{ inputs.mode }}" = "yazio-only" ] && [ -n "${{ inputs.days }}" ]; then
+            python yazio_sync.py --backfill "${{ inputs.days }}"
+          else
+            python yazio_sync.py
+          fi
+
+      # Le heartbeat est envoye ici, pas dans les scripts : il doit refleter
+      # l etat des DEUX syncs. Un seul des deux en echec = /fail.
+      - name: Heartbeat
+        if: always() && env.HEALTHCHECK_URL != ''
+        run: |
+          W="${{ steps.whoop.outcome }}"
+          Y="${{ steps.yazio.outcome }}"
+          echo "WHOOP=$W YAZIO=$Y"
+          if [ "$W" = "failure" ] || [ "$Y" = "failure" ]; then
+            curl -fsS -m 10 --retry 3 "$HEALTHCHECK_URL/fail" || true
+          else
+            curl -fsS -m 10 --retry 3 "$HEALTHCHECK_URL" || true
+          fi
